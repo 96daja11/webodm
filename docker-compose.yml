@@ -1,0 +1,67 @@
+services:
+
+  db:
+    image: opendronemap/webodm_db
+    container_name: webodm-db
+    volumes:
+      - ${WO_DB_DIR}:/var/lib/postgresql/data:Z
+    restart: unless-stopped
+    oom_score_adj: -100
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  broker:
+    image: redis:7.0.10
+    container_name: webodm-broker
+    restart: unless-stopped
+    oom_score_adj: -500
+
+  webapp:
+    image: opendronemap/webodm_webapp
+    container_name: webodm-webapp
+    entrypoint: /bin/bash -c "service cron start && chmod +x /webodm/*.sh && /bin/bash -c \"/webodm/wait-for-postgres.sh db /webodm/wait-for-it.sh -t 0 broker:6379 -- /webodm/start.sh\""
+    volumes:
+      - ${WO_MEDIA_DIR}:/webodm/app/media:z
+    ports:
+      - "${WO_PORT}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      broker:
+        condition: service_started
+    environment:
+      - WO_PORT
+      - WO_HOST
+      - WO_DEBUG
+      - WO_BROKER
+      - WO_SECRET_KEY
+      - WO_DEFAULT_NODES
+      - WEB_CONCURRENCY
+    restart: unless-stopped
+    oom_score_adj: 0
+
+  worker:
+    image: opendronemap/webodm_webapp
+    container_name: webodm-worker
+    entrypoint: /bin/bash -c "/webodm/wait-for-postgres.sh db /webodm/wait-for-it.sh -t 0 broker:6379 -- /webodm/wait-for-it.sh -t 0 webapp:8000 -- /webodm/worker.sh start"
+    volumes:
+      - ${WO_MEDIA_DIR}:/webodm/app/media:z
+    depends_on:
+      - db
+      - broker
+    environment:
+      - WO_BROKER
+      - WO_DEBUG
+      - WO_SECRET_KEY
+      - WEB_CONCURRENCY
+    restart: unless-stopped
+    oom_score_adj: 250
+
+  node-odm:
+    image: opendronemap/nodeodm:stable
+    container_name: webodm-nodeodm
+    restart: unless-stopped
+    oom_score_adj: 500
